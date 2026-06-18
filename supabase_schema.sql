@@ -78,3 +78,63 @@ create table if not exists historial_cliente (
   estado text,
   created_at timestamp with time zone default now()
 );
+
+-- Origen maestro de obligaciones tributarias.
+-- Los módulos de clientes, calendario, alertas, dashboard y reportes deben consultar esta tabla.
+drop table if exists cliente_obligaciones cascade;
+drop table if exists obligaciones_cliente cascade;
+drop table if exists obligaciones_expediente cascade;
+
+create table if not exists obligaciones_tributarias (
+  id uuid primary key default gen_random_uuid(),
+  cliente_id uuid references clientes(id) on delete cascade,
+  tipo_obligacion text not null,
+  periodo text not null,
+  fecha_vencimiento date not null,
+  fecha_presentacion date,
+  estado text not null default 'Pendiente',
+  responsable text not null,
+  observaciones text,
+  created_at timestamp with time zone default now(),
+  updated_at timestamp with time zone default now()
+);
+
+alter table obligaciones_tributarias
+  add column if not exists cliente_id uuid references clientes(id) on delete cascade,
+  add column if not exists tipo_obligacion text,
+  add column if not exists periodo text,
+  add column if not exists fecha_vencimiento date,
+  add column if not exists fecha_presentacion date,
+  add column if not exists estado text default 'Pendiente',
+  add column if not exists responsable text,
+  add column if not exists observaciones text,
+  add column if not exists created_at timestamp with time zone default now(),
+  add column if not exists updated_at timestamp with time zone default now();
+
+create index if not exists obligaciones_tributarias_cliente_vencimiento_idx
+  on obligaciones_tributarias (cliente_id, fecha_vencimiento);
+
+create or replace function set_obligaciones_tributarias_updated_at()
+returns trigger as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$ language plpgsql;
+
+drop trigger if exists obligaciones_tributarias_updated_at on obligaciones_tributarias;
+create trigger obligaciones_tributarias_updated_at
+before update on obligaciones_tributarias
+for each row
+execute function set_obligaciones_tributarias_updated_at();
+
+alter table obligaciones_tributarias replica identity full;
+
+do $$
+begin
+  alter publication supabase_realtime add table obligaciones_tributarias;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end;
+$$;
